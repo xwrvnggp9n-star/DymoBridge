@@ -106,13 +106,94 @@ enum PrintQueue {
             ?? queues.first
     }
 
-    // DYMO PPD PageSize keywords are "w{width}h{height}" in printer points
-    // (1/72"). Label XML dimensions are twips (1/1440") → points = twips / 20.
-    static func mediaKeyword(labelWidthTwips: Double, labelHeightTwips: Double) -> String {
-        let w = Int((labelWidthTwips / 20).rounded())
-        let h = Int((labelHeightTwips / 20).rounded())
-        // Media is always named portrait-style: width (across feed) < height (length).
-        return w <= h ? "w\(w)h\(h)" : "w\(h)h\(w)"
+    // DYMO PPD PageSize keywords are "w{width}h{height}[.n]" in printer points
+    // (1/72"), named after the stock label:
+    //   *PageSize w72h154.1/30336 1 in x 2-1/8 in: "..."
+    //   *PaperDimension w72h154.1/30336 1 in x 2-1/8 in: "72.00 153.12"
+    // Label XML dimensions are twips (1/1440") → points = twips / 20. Rounding
+    // twips does not reliably land on a PPD keyword (30336 is 1417 x 3061
+    // twips → w71h153), and CUPS silently prints an unknown keyword on the PPD
+    // default (a 4" shipping label). The 550 measures the loaded roll and copes;
+    // the 450 cannot, so it feeds the wrong length. Resolve against the queue's
+    // own PPD instead: the stock label of that size (preferring the template's
+    // paper name), else an exact custom size, else the rounded keyword.
+    struct PageSize {
+        let keyword: String
+        let name: String
+        let width: Double    // points
+        let height: Double
+    }
+
+    private static func ppdLines(queue: String) -> [String]? {
+        guard let ppd = try? String(contentsOfFile: "/etc/cups/ppd/\(queue).ppd", encoding: .utf8) else { return nil }
+        return ppd.components(separatedBy: .newlines)
+    }
+
+    static func pageSizes(queue: String) -> (sizes: [PageSize], custom: Bool)? {
+        guard let lines = ppdLines(queue: queue) else { return nil }
+        // "*Key keyword/Name: value" → (keyword, name, value)
+        func entry(_ line: String, _ key: String) -> (keyword: String, name: String, value: String)? {
+            guard line.hasPrefix(key + " "), let colon = line.range(of: ":") else { return nil }
+            let spec = line[line.index(line.startIndex, offsetBy: key.count + 1)..<colon.lowerBound]
+            let parts = spec.split(separator: "/", maxSplits: 1).map(String.init)
+            guard let keyword = parts.first else { return nil }
+            return (keyword, parts.count > 1 ? parts[1] : keyword,
+                    line[colon.upperBound...].trimmingCharacters(in: .whitespaces))
+        }
+        var names: [String: String] = [:]
+        for line in lines { if let e = entry(line, "*PageSize") { names[e.keyword] = e.name } }
+        let sizes = lines.compactMap { line -> PageSize? in
+            guard let e = entry(line, "*PaperDimension"), let name = names[e.keyword] else { return nil }
+            let dims = e.value.replacingOccurrences(of: "\"", with: "").split(separator: " ").compactMap { Double($0) }
+            return dims.count == 2 ? PageSize(keyword: e.keyword, name: name, width: dims[0], height: dims[1]) : nil
+        }
+        return (sizes, lines.contains { $0.hasPrefix("*CustomPageSize True") })
+    }
+
+    // DYMO's original LabelWriter filter (450 series and older; the 550 runs
+    // Filters/V2/raster2dymolw) polls the printer around every label, and CUPS
+    // completes a healthy 450's job ~9 s after submission, past the 7 s wait.
+    // A printer that keeps giving the filter an unexpected status makes it wait
+    // out a 10 s timeout before the label and another after (~27 s; seen on a
+    // failing 450 Turbo that fed blank labels). Completion can't confirm a print
+    // inside the DYMO framework's 10 s request timeout, so such queues get an
+    // error watch only.
+    static func holdsJobsAfterPrinting(queue: String) -> Bool {
+        ppdLines(queue: queue)?.contains {
+            $0.hasPrefix("*cupsFilter") && $0.contains("/DYMO/Filters/raster2dymolw")
+        } ?? false
+    }
+
+    static func mediaKeyword(queue: String, paperName: String, labelWidthTwips: Double, labelHeightTwips: Double) -> String {
+        // Compare orientation-free: (short side, long side).
+        let short = min(labelWidthTwips, labelHeightTwips) / 20
+        let long = max(labelWidthTwips, labelHeightTwips) / 20
+        let rounded = "w\(Int(short.rounded()))h\(Int(long.rounded()))"
+        guard let ppd = pageSizes(queue: queue) else {
+            Log.error("could not read the PPD for \(queue); using media \(rounded)")
+            return rounded
+        }
+        // Within 2 pt (0.7 mm) per side: a template's die-cut outline and the
+        // PPD's paper dimension for the same stock label differ by up to ~1 pt.
+        let tolerance = 2.0
+        let matches = ppd.sizes.compactMap { s -> (size: PageSize, distance: Double)? in
+            let d = max(abs(min(s.width, s.height) - short), abs(max(s.width, s.height) - long))
+            return d <= tolerance ? (s, d) : nil
+        }
+        let wanted = paperName.trimmingCharacters(in: .whitespaces).lowercased()
+        if let named = matches.first(where: { $0.size.name.lowercased() == wanted }) {
+            return named.size.keyword
+        }
+        if let nearest = matches.min(by: { $0.distance < $1.distance }) {
+            return nearest.size.keyword
+        }
+        if ppd.custom {
+            let custom = String(format: "Custom.%.2fx%.2f", short, long)
+            Log.info("no stock size in \(queue)'s PPD for '\(paperName)'; using media \(custom)")
+            return custom
+        }
+        Log.error("no stock size in \(queue)'s PPD for '\(paperName)' and no custom sizes; using media \(rounded)")
+        return rounded
     }
 
     // MARK: - submit
@@ -229,8 +310,17 @@ enum PrintQueue {
     // or holding the job, the printer reporting an error, or the job simply not
     // completing inside the window — is reported as a failure, and the job is
     // cancelled so that a retry after the printer is fixed doesn't print twice.
-    static func waitForCompletion(jobId: Int, queue: String, timeout: TimeInterval, copies: Int) -> PrintOutcome {
+    //
+    // errorWatchOnly (queues that hold jobs long after printing, see
+    // holdsJobsAfterPrinting): the same checks, but a job still on its way
+    // with no printer error after errorWatchWindow counts as printed and is
+    // left to finish. An error showing at that point still gets its full ~3 s.
+    static let errorWatchWindow: TimeInterval = 4
+
+    static func waitForCompletion(jobId: Int, queue: String, timeout: TimeInterval, copies: Int,
+                                  errorWatchOnly: Bool = false) -> PrintOutcome {
         let deadline = Date().addingTimeInterval(timeout + Double(max(copies - 1, 0)) * 2)
+        let watchEnd = Date().addingTimeInterval(min(errorWatchWindow, timeout))
         let pollInterval = 0.4
         var errorPolls = 0
         var last: JobStatus?
@@ -258,6 +348,15 @@ enum PrintQueue {
                     if Double(errorPolls) * pollInterval >= 3 { return fail(job: job, queue: queue, waited: nil) }
                 } else {
                     errorPolls = 0
+                }
+                if errorWatchOnly, errorPolls == 0, Date() >= watchEnd {
+                    // A queue stopped after submission (by hand, or by CUPS when
+                    // the backend fails) holds the job without any job-level reason.
+                    if let printer = printerStatus(queue: queue), printer.state == PrinterStatus.stopped {
+                        _ = cancel(jobId: jobId, queue: queue)
+                        return .failed(pausedMessage(queue: queue, printer: printer))
+                    }
+                    return .printed
                 }
             }
             if Date() >= deadline { break }

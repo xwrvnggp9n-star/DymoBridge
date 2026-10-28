@@ -101,9 +101,12 @@ final class DymoService {
                 return printFailure("Label not printed: no DYMO print queue found for printer '\(printerName)'. "
                                     + "Is the LabelWriter listed in System Settings > Printers & Scanners?", captureDir: captureDir)
             }
-            let media = PrintQueue.mediaKeyword(labelWidthTwips: label.dieCutWidthTwips,
+            let media = PrintQueue.mediaKeyword(queue: target.name, paperName: label.paperName,
+                                                labelWidthTwips: label.dieCutWidthTwips,
                                                 labelHeightTwips: label.dieCutHeightTwips)
             let verify = config.printWait > 0 && !config.dryRun
+            // 450-class queues: watch for printer errors only (see PrintQueue.holdsJobsAfterPrinting).
+            let errorWatchOnly = verify && PrintQueue.holdsJobsAfterPrinting(queue: target.name)
 
             // A paused/stopped queue prints nothing until someone resumes it; say so
             // before submitting anything (so nothing is left queued to print twice).
@@ -127,12 +130,16 @@ final class DymoService {
                 case .dryRun:
                     jobs.append("dry-run")
                 case .submitted(let jobId):
-                    guard verify, let jobId = jobId else {
+                    // On an error-watch queue, once the first label has passed
+                    // the watch the rest just queue behind it: watching each
+                    // would outlast the framework's request timeout.
+                    guard verify, let jobId = jobId, !(errorWatchOnly && i > 0) else {
                         jobs.append(jobId.map(String.init) ?? "?")
                         continue
                     }
                     switch PrintQueue.waitForCompletion(jobId: jobId, queue: target.name,
-                                                        timeout: config.printWait, copies: printParams.copies) {
+                                                        timeout: config.printWait, copies: printParams.copies,
+                                                        errorWatchOnly: errorWatchOnly) {
                     case .printed, .unverified:
                         jobs.append("\(jobId)")
                     case .failed(let why):
@@ -141,7 +148,8 @@ final class DymoService {
                 }
             }
             let jobList = jobs.joined(separator: ",")
-            lastPrintStatus = "OK \(Date()) — \(records.count) label(s) to \(target.name) media=\(media) jobs=\(jobList)\(verify ? " (verified)" : "")"
+            let checked = errorWatchOnly ? " (sent, no printer errors)" : verify ? " (verified)" : ""
+            lastPrintStatus = "OK \(Date()) — \(records.count) label(s) to \(target.name) media=\(media) jobs=\(jobList)\(checked)"
             Log.info("PrintLabel: \(records.count) label(s), paper='\(label.paperName)', media=\(media), queue=\(target.name), jobs=\(jobList), ok=true")
             writeResult("OK jobs=\(jobList)", captureDir: captureDir)
             return HTTPResponse(body: "true")

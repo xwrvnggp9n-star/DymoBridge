@@ -19,6 +19,10 @@ NOTARY_PROFILE=dymo-notary
 
 echo "==> building release binary ($VERSION, arm64)"
 swift build -c release --arch arm64
+# Ask SwiftPM where it put the binary: newer toolchains build into
+# .build/out/Products/Release and leave .build/arm64-apple-macosx stale.
+BIN="$(swift build -c release --arch arm64 --show-bin-path)/dymo-bridge"
+[[ "$("$BIN" --version)" == "$VERSION" ]] || { echo "$BIN is not version $VERSION"; exit 1; }
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -27,7 +31,7 @@ SCRIPTS="$STAGE/scripts"
 
 install -d "$ROOT/usr/local/bin" "$ROOT/usr/local/share/dymo-bridge" \
     "$ROOT/Library/LaunchAgents" "$SCRIPTS" build dist
-install -m 755 .build/arm64-apple-macosx/release/dymo-bridge "$ROOT/usr/local/bin/dymo-bridge"
+install -m 755 "$BIN" "$ROOT/usr/local/bin/dymo-bridge"
 install -m 644 deploy/com.sklar.dymo-bridge.plist "$ROOT/Library/LaunchAgents/"
 install -m 755 scripts/uninstall.sh "$ROOT/usr/local/share/dymo-bridge/uninstall.sh"
 # Site-specific template adjustments (gitignored; e.g. cp examples/kipu-specimen-adjust.json

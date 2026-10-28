@@ -8,15 +8,22 @@ import Foundation
 //
 // Schema (coordinates in twips, top-left origin, matching the DLS XML):
 // { "rules": [ { "comment": "...",
-//                "trigger": { "objectExists": "NAME" },
+//                "trigger": { "objectExists": "NAME",
+//                             "paperName": "30252 Address" },   // optional
 //                "remove": ["NAME", ...],
 //                "objects": { "NAME": { "x":n, "y":n, "w":n, "h":n,
 //                                       "fontScale":n } } } ] }
+// Coordinates only make sense for one label size, so a rule should name the
+// <PaperName> it was laid out for: the same web app may send the same object
+// names on a different stock (Kipu does when switched to a smaller label).
 // See examples/kipu-specimen-adjust.json.
 
 struct AdjustRules: Codable {
     struct Rule: Codable {
-        struct Trigger: Codable { var objectExists: String }
+        struct Trigger: Codable {
+            var objectExists: String
+            var paperName: String?
+        }
         struct Placement: Codable {
             var x: Double?
             var y: Double?
@@ -51,6 +58,8 @@ enum TemplateAdjust {
         guard let ruleSet = rules else { return }
         for rule in ruleSet.rules {
             guard label.objects.contains(where: { $0.name == rule.trigger.objectExists }) else { continue }
+            if let paper = rule.trigger.paperName,
+               paper.caseInsensitiveCompare(label.paperName.trimmingCharacters(in: .whitespaces)) != .orderedSame { continue }
             let removeSet = Set(rule.remove ?? [])
             var out: [LabelObject] = []
             for var obj in label.objects {
@@ -73,7 +82,7 @@ enum TemplateAdjust {
                 out.append(obj)
             }
             label.objects = out
-            Log.info("template rule applied (trigger: \(rule.trigger.objectExists))")
+            Log.info("template rule applied (trigger: \(rule.trigger.objectExists), paper: '\(label.paperName)')")
         }
     }
 }

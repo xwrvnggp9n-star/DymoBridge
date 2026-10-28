@@ -1,8 +1,8 @@
 {
   "rules": [
     {
-      "comment": "Kipu specimen label: drop the unused signature row and spread the patient block (name / DOB / MR# / test codes) into the freed space with larger type. Coordinates are twips, top-left origin.",
-      "trigger": { "objectExists": "TEXT_SIGNATURE" },
+      "comment": "Kipu specimen label, 30252 Address (1-1/8 x 3-1/2 in): drop the unused signature row and spread the patient block (name / DOB / MR# / test codes) into the freed space with larger type. Coordinates are twips, top-left origin.",
+      "trigger": { "objectExists": "TEXT_SIGNATURE", "paperName": "30252 Address" },
       "remove": ["TEXT_SIGNATURE"],
       "objects": {
         "labelFullName":    { "y": 540,  "h": 150 },
@@ -11,6 +11,22 @@
         "TEXT_MR":          { "y": 1000, "h": 150, "fontScale": 1.2 },
         "labelMr":          { "x": 800,  "w": 1900, "y": 1000, "h": 150 },
         "medicalTestCodes": { "y": 1190, "h": 110 }
+      }
+    },
+    {
+      "comment": "Kipu specimen label, 30336 (25 x 54 mm, 1 x 2-1/8 in): Kipu's template runs past the right edge (barcode, collection date, test codes), so center the barcode and pull those back inside; drop the unused signature row and spread the patient block into the freed space with larger type.",
+      "trigger": { "objectExists": "TEXT_SIGNATURE", "paperName": "30336 1 in x 2-1/8 in" },
+      "remove": ["TEXT_SIGNATURE"],
+      "objects": {
+        "labelSpecimen":    { "x": 30 },
+        "labelDate":        { "x": 2200 },
+        "labelLastName":    { "y": 555, "h": 120, "w": 1600, "fontScale": 1.4 },
+        "labelFirstName":   { "y": 700, "h": 120, "w": 2200, "fontScale": 1.4 },
+        "TEXT_DOB":         { "y": 845, "h": 120, "w": 420,  "fontScale": 1.4 },
+        "labelDob":         { "x": 520, "y": 845, "w": 1000, "h": 120 },
+        "TEXT_MR":          { "y": 990, "h": 120, "w": 420,  "fontScale": 1.4 },
+        "labelMr":          { "x": 520, "y": 990, "w": 1400, "h": 120, "fontScale": 1.4 },
+        "medicalTestCodes": { "x": 1950, "y": 990, "w": 1050, "h": 120, "fontScale": 1.4 }
       }
     }
   ]
