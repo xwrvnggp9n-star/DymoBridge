@@ -21,6 +21,11 @@ let package = Package(
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
             ],
             path: "Sources/DymoBridge"
-        )
+        ),
+        .testTarget(
+            name: "DymoBridgeTests",
+            dependencies: ["dymo-bridge"],
+            path: "Tests/DymoBridgeTests"
+        ),
     ]
 )

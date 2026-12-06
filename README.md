@@ -14,6 +14,7 @@ Prereq on target Macs: DYMO's CUPS driver + a working LabelWriter print queue (f
 - **From a checkout**: `sudo ./scripts/install.sh` — same steps, but builds from source on the target.
 - **Uninstall**: `sudo /usr/local/share/dymo-bridge/uninstall.sh` (or `scripts/uninstall.sh`) — restores the vendor web service.
 - Dev: `.build/debug/dymo-bridge --http --port 41952 --dry-run` (see `--help`).
+- Tests: `swift test`.
 
 ## Print verification
 
