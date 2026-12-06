@@ -24,7 +24,10 @@ let package = Package(
         ),
         .testTarget(
             name: "DymoBridgeTests",
-            dependencies: ["dymo-bridge"],
+            dependencies: [
+                "dymo-bridge",
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
             path: "Tests/DymoBridgeTests"
         ),
     ]

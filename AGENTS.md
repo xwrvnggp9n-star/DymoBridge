@@ -10,5 +10,6 @@ README.md says what this is and how it is built. This file holds the commands to
 
 ## Before a push
 - The default branch is `master`.
-- The tests in `Tests/DymoBridgeTests` cover label parsing, template adjustments and barcodes. Rendering, the HTTP routes and the print queue have none yet. A change there adds them. `testdata/` holds sample label XML.
+- The tests in `Tests/DymoBridgeTests` cover label parsing, template adjustments, barcodes, rendering, request parsing, the DLS routes that need no printer, and print-queue matching. The CUPS calls (`discover`, `mediaKeyword`, `submit`, `waitForCompletion`), a full `PrintLabel` and the status page have none. `testdata/` holds sample label XML.
+- Tests cannot read `VERSION` or the other globals in `main.swift`: they are set only when the program runs.
 - This repo is public. Captured print requests in `~/Library/Logs/DymoBridge/captures/` can hold label content from a real site. Never commit them.
